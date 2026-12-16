@@ -1,48 +1,126 @@
 import json
 import os
+import re
 from datetime import datetime, timezone, timedelta
 import requests
+from bs4 import BeautifulSoup
 
+NONFERROUS_URL = "https://www.nonferrous.or.kr/stats/?act=sub3"
+WESTMETALL_URL = "https://www.westmetall.com/en/markdaten.php"
+WESTMETALL_FIELDS = {
+    "Cu": "LME_Cu_cash",
+    "Al": "LME_Al_cash",
+    "Zn": "LME_Zn_cash",
+    "Pb": "LME_Pb_cash",
+    "Ni": "LME_Ni_cash",
+    "Sn": "LME_Sn_cash",
+}
+OVERVIEW_NAME_MAP = {
+    "copper": "Cu",
+    "aluminium": "Al",
+    "aluminum": "Al",
+    "zinc": "Zn",
+    "lead": "Pb",
+    "nickel": "Ni",
+    "tin": "Sn",
+}
+MONTHS = {
+    "january": 1, "february": 2, "march": 3, "april": 4,
+    "may": 5, "june": 6, "july": 7, "august": 8,
+    "september": 9, "october": 10, "november": 11, "december": 12,
+}
+METALS = ("Cu", "Al", "Zn", "Pb", "Ni", "Sn")
 OUT_PATH = os.path.join("data", "lme_prices.json")
 KST = timezone(timedelta(hours=9))
-
-# Yahoo Finance 티커 매핑 (symbol, 단위환산배수)
-# HG=F는 US$/lb 이므로 1 metric ton = 2204.62262 lbs 환산
-YAHOO_SYMBOLS = {
-    "Cu": [("HG=F", 2204.62262)],
-    "Al": [("ALI=F", 1.0)],
-    "Zn": [("ZNC=F", 1.0), ("ZN=F", 1.0)],
-    "Pb": [("PBD=F", 1.0), ("PB=F", 1.0)],
-    "Ni": [("NIK=F", 1.0), ("NI=F", 1.0)],
-    "Sn": [("TIN=F", 1.0), ("SN=F", 1.0)],
-}
-
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Accept": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 }
 
-def fetch_yahoo_history(symbol: str, multiplier: float, range_str: str = "1mo"):
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range={range_str}"
+def parse_num(val: str) -> float:
+    cleaned = re.sub(r"[^0-9.-]", "", val or "")
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=15)
-        if resp.status_code != 200:
-            return {}
-        data = resp.json()
-        result = data.get("chart", {}).get("result")
-        if not result:
-            return {}
-        timestamps = result[0].get("timestamp", [])
-        closes = result[0].get("indicators", {}).get("quote", [{}])[0].get("close", [])
-        daily = {}
-        for ts, close in zip(timestamps, closes):
-            if close is not None and close > 0:
-                dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y. %m. %d")
-                daily[dt_str] = round(float(close) * multiplier, 2)
-        return daily
-    except Exception as e:
-        print(f"[WARN] Failed {symbol}: {e}")
-        return {}
+        return round(float(cleaned), 1) if cleaned and cleaned not in ("-", ".", "-.") else 0.0
+    except ValueError:
+        return 0.0
+
+def is_valid_row(row: dict) -> bool:
+    return bool(row.get("date")) and all(isinstance(row.get(m), (int, float)) and row[m] > 0 for m in METALS)
+
+def normalize_kr_date(raw: str) -> str:
+    m = re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", raw or "")
+    if not m:
+        return ""
+    return f"{int(m.group(1)):04d}. {int(m.group(2)):02d}. {int(m.group(3)):02d}"
+
+def normalize_en_date(raw: str) -> str:
+    m = re.search(r"(\d{1,2})\.\s*([A-Za-z]+)\s+(\d{4})", raw or "")
+    if not m:
+        return ""
+    mon = MONTHS.get(m.group(2).lower(), 0)
+    if not mon:
+        return ""
+    return f"{int(m.group(3)):04d}. {mon:02d}. {int(m.group(1)):02d}"
+
+def fetch_from_nonferrous() -> list:
+    resp = requests.get(NONFERROUS_URL, headers=HEADERS, timeout=10)
+    resp.raise_for_status()
+    resp.encoding = resp.apparent_encoding or "utf-8"
+    soup = BeautifulSoup(resp.text, "html.parser")
+    rows = []
+    for tr in soup.find_all("tr"):
+        cols = [c.get_text(strip=True) for c in tr.find_all(["td", "th"])]
+        if len(cols) >= 7:
+            d = normalize_kr_date(cols[0])
+            if d:
+                item = {
+                    "date": d,
+                    "Cu": parse_num(cols[1]),
+                    "Al": parse_num(cols[2]),
+                    "Zn": parse_num(cols[3]),
+                    "Pb": parse_num(cols[4]),
+                    "Ni": parse_num(cols[5]),
+                    "Sn": parse_num(cols[6]),
+                }
+                if is_valid_row(item):
+                    rows.append(item)
+    return rows
+
+def fetch_from_westmetall() -> list:
+    by_date = {}
+    for metal, field in WESTMETALL_FIELDS.items():
+        resp = requests.get(f"{WESTMETALL_URL}?action=table&field={field}", headers=HEADERS, timeout=20)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for tr in soup.find_all("tr"):
+            cols = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
+            if len(cols) >= 2:
+                d = normalize_en_date(cols[0])
+                val = parse_num(cols[1])
+                if d and val > 0:
+                    by_date.setdefault(d, {"date": d})[metal] = val
+
+    resp = requests.get(WESTMETALL_URL, headers=HEADERS, timeout=20)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+    for table in soup.find_all("table"):
+        t_text = table.get_text(" ", strip=True)
+        if "Copper" in t_text and ("Settlement" in t_text or "Kasse" in t_text):
+            d = normalize_en_date(t_text)
+            if not d:
+                prev = table.find_previous(string=re.compile(r"\d{1,2}\.\s*[A-Za-z]+\s+\d{4}"))
+                if prev:
+                    d = normalize_en_date(str(prev))
+            if d:
+                for tr in table.find_all("tr"):
+                    cols = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
+                    if len(cols) >= 2:
+                        m_key = OVERVIEW_NAME_MAP.get(cols[0].strip().lower())
+                        val = parse_num(cols[1])
+                        if m_key and val > 0:
+                            by_date.setdefault(d, {"date": d})[m_key] = val
+            break
+
+    return [row for row in by_date.values() if is_valid_row(row)]
 
 def main():
     os.makedirs("data", exist_ok=True)
@@ -50,54 +128,36 @@ def main():
     if os.path.exists(OUT_PATH):
         try:
             with open(OUT_PATH, "r", encoding="utf-8") as f:
-                existing = json.load(f).get("records", [])
+                existing = [r for r in json.load(f).get("records", []) if is_valid_row(r)]
         except Exception:
             existing = []
 
-    by_date = {r["date"]: r for r in existing if "date" in r}
+    fetched = []
+    try:
+        fetched = fetch_from_nonferrous()
+    except Exception:
+        fetched = []
 
-    # 각 금속별 시세 수집
-    metal_series = {k: {} for k in YAHOO_SYMBOLS}
-    for metal, candidates in YAHOO_SYMBOLS.items():
-        for sym, mult in candidates:
-            series = fetch_yahoo_history(sym, mult, range_str="1mo")
-            if series:
-                metal_series[metal] = series
-                print(f"[OK] {metal} fetched from {sym}: {len(series)} days")
-                break
+    if not fetched:
+        fetched = fetch_from_westmetall()
 
-    all_dates = sorted(set().union(*[s.keys() for s in metal_series.values()]))
-    if not all_dates:
-        raise RuntimeError("Yahoo Finance에서 시세 데이터를 가져오지 못했습니다.")
+    if not fetched:
+        raise RuntimeError("LME 6대 품목 시세를 가져오지 못했습니다.")
 
-    # 직전 유효 가격 보정용 초기값
-    last_known = {"Cu": 0.0, "Al": 0.0, "Zn": 0.0, "Pb": 0.0, "Ni": 0.0, "Sn": 0.0}
-    if by_date:
-        oldest_existing = sorted(by_date.values(), key=lambda x: x["date"])[-1]
-        for k in last_known:
-            if oldest_existing.get(k, 0) > 0:
-                last_known[k] = oldest_existing[k]
+    by_date = {r["date"]: r for r in existing}
+    for r in fetched:
+        by_date[r["date"]] = r
 
-    for d in all_dates:
-        prev_row = by_date.get(d, {})
-        row = {"date": d}
-        for metal in ["Cu", "Al", "Zn", "Pb", "Ni", "Sn"]:
-            val = metal_series[metal].get(d) or prev_row.get(metal) or last_known[metal]
-            row[metal] = round(float(val), 2)
-            if row[metal] > 0:
-                last_known[metal] = row[metal]
-        by_date[d] = row
-
-    merged = sorted(by_date.values(), key=lambda x: x["date"], reverse=True)
+    merged = sorted(by_date.values(), key=lambda x: x["date"], reverse=True)[:60]
     payload = {
         "updatedAt": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),
-        "source": "Yahoo Finance (Global Metals Futures / LME Reference)",
-        "unit": "US$/ton (Converted)",
+        "source": NONFERROUS_URL,
+        "unit": "US$/ton (Cash Seller & Settlement)",
         "records": merged,
     }
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
-    print(f"Updated {len(merged)} rows. Latest: {merged[0]['date']} -> {merged[0]}")
+    print(f"Updated {len(merged)} valid 6-metal rows. Latest: {merged[0]['date']}")
 
 if __name__ == "__main__":
     main()
