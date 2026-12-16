@@ -1,11 +1,11 @@
 {
-  "updatedAt": "2026-12-16 11:47:42 KST",
+  "updatedAt": "2026-12-16 11:48:08 KST",
   "source": "Yahoo Finance (Global Metals Futures / LME Reference)",
   "unit": "US$/ton (Converted)",
   "records": [
     {
       "date": "2026. 12. 16",
-      "Cu": 11750.64,
+      "Cu": 11729.69,
       "Al": 2721.25,
       "Zn": 4193.5,
       "Pb": 0.0,
