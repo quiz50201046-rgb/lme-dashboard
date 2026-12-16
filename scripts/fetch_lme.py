@@ -1,72 +1,48 @@
 import json
 import os
-import re
-import time
 from datetime import datetime, timezone, timedelta
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
-from bs4 import BeautifulSoup
-import urllib3
 
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-URL = "https://www.nonferrous.or.kr/stats/?act=sub3"
 OUT_PATH = os.path.join("data", "lme_prices.json")
 KST = timezone(timedelta(hours=9))
 
-def parse_num(val: str) -> float:
-    cleaned = re.sub(r"[^0-9.-]", "", val or "")
-    return float(cleaned) if cleaned else 0.0
+# Yahoo Finance 티커 매핑 (symbol, 단위환산배수)
+# HG=F는 US$/lb 이므로 1 metric ton = 2204.62262 lbs 환산
+YAHOO_SYMBOLS = {
+    "Cu": [("HG=F", 2204.62262)],
+    "Al": [("ALI=F", 1.0)],
+    "Zn": [("ZNC=F", 1.0), ("ZN=F", 1.0)],
+    "Pb": [("PBD=F", 1.0), ("PB=F", 1.0)],
+    "Ni": [("NIK=F", 1.0), ("NI=F", 1.0)],
+    "Sn": [("TIN=F", 1.0), ("SN=F", 1.0)],
+}
 
-def normalize_date(raw: str) -> str:
-    m = re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", raw)
-    if not m:
-        return ""
-    return f"{int(m.group(1)):04d}. {int(m.group(2)):02d}. {int(m.group(3)):02d}"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json",
+}
 
-def create_session():
-    session = requests.Session()
-    retry = Retry(
-        total=3,
-        backoff_factor=2,
-        status_forcelist=[429, 500, 502, 503, 504],
-    )
-    adapter = HTTPAdapter(max_retries=retry)
-    session.mount("http://", adapter)
-    session.mount("https://", adapter)
-    return session
-
-def fetch_latest_rows():
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Referer": "https://www.nonferrous.or.kr/",
-        "Connection": "keep-alive",
-    }
-    session = create_session()
-    resp = session.get(URL, headers=headers, timeout=(15, 45), verify=False)
-    resp.raise_for_status()
-    resp.encoding = resp.apparent_encoding or "utf-8"
-    soup = BeautifulSoup(resp.text, "html.parser")
-
-    records = []
-    for tr in soup.find_all("tr"):
-        cols = [c.get_text(strip=True) for c in tr.find_all(["td", "th"])]
-        if len(cols) >= 7:
-            date_str = normalize_date(cols[0])
-            if date_str:
-                records.append({
-                    "date": date_str,
-                    "Cu": parse_num(cols[1]),
-                    "Al": parse_num(cols[2]),
-                    "Zn": parse_num(cols[3]),
-                    "Pb": parse_num(cols[4]),
-                    "Ni": parse_num(cols[5]),
-                    "Sn": parse_num(cols[6]),
-                })
-    return records
+def fetch_yahoo_history(symbol: str, multiplier: float, range_str: str = "1mo"):
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range={range_str}"
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        if resp.status_code != 200:
+            return {}
+        data = resp.json()
+        result = data.get("chart", {}).get("result")
+        if not result:
+            return {}
+        timestamps = result[0].get("timestamp", [])
+        closes = result[0].get("indicators", {}).get("quote", [{}])[0].get("close", [])
+        daily = {}
+        for ts, close in zip(timestamps, closes):
+            if close is not None and close > 0:
+                dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y. %m. %d")
+                daily[dt_str] = round(float(close) * multiplier, 2)
+        return daily
+    except Exception as e:
+        print(f"[WARN] Failed {symbol}: {e}")
+        return {}
 
 def main():
     os.makedirs("data", exist_ok=True)
@@ -78,24 +54,50 @@ def main():
         except Exception:
             existing = []
 
-    fetched = fetch_latest_rows()
-    if not fetched:
-        raise RuntimeError("LME 시세 테이블을 찾지 못했습니다.")
-
     by_date = {r["date"]: r for r in existing if "date" in r}
-    for r in fetched:
-        by_date[r["date"]] = r
+
+    # 각 금속별 시세 수집
+    metal_series = {k: {} for k in YAHOO_SYMBOLS}
+    for metal, candidates in YAHOO_SYMBOLS.items():
+        for sym, mult in candidates:
+            series = fetch_yahoo_history(sym, mult, range_str="1mo")
+            if series:
+                metal_series[metal] = series
+                print(f"[OK] {metal} fetched from {sym}: {len(series)} days")
+                break
+
+    all_dates = sorted(set().union(*[s.keys() for s in metal_series.values()]))
+    if not all_dates:
+        raise RuntimeError("Yahoo Finance에서 시세 데이터를 가져오지 못했습니다.")
+
+    # 직전 유효 가격 보정용 초기값
+    last_known = {"Cu": 0.0, "Al": 0.0, "Zn": 0.0, "Pb": 0.0, "Ni": 0.0, "Sn": 0.0}
+    if by_date:
+        oldest_existing = sorted(by_date.values(), key=lambda x: x["date"])[-1]
+        for k in last_known:
+            if oldest_existing.get(k, 0) > 0:
+                last_known[k] = oldest_existing[k]
+
+    for d in all_dates:
+        prev_row = by_date.get(d, {})
+        row = {"date": d}
+        for metal in ["Cu", "Al", "Zn", "Pb", "Ni", "Sn"]:
+            val = metal_series[metal].get(d) or prev_row.get(metal) or last_known[metal]
+            row[metal] = round(float(val), 2)
+            if row[metal] > 0:
+                last_known[metal] = row[metal]
+        by_date[d] = row
 
     merged = sorted(by_date.values(), key=lambda x: x["date"], reverse=True)
     payload = {
         "updatedAt": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),
-        "source": URL,
-        "unit": "US$/ton (Cash Seller & Settlement)",
+        "source": "Yahoo Finance (Global Metals Futures / LME Reference)",
+        "unit": "US$/ton (Converted)",
         "records": merged,
     }
     with open(OUT_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
-    print(f"Updated {len(merged)} rows. Latest: {merged[0]['date']}")
+    print(f"Updated {len(merged)} rows. Latest: {merged[0]['date']} -> {merged[0]}")
 
 if __name__ == "__main__":
     main()
