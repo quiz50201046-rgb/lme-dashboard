@@ -1,11 +1,9 @@
-name: Daily LME Price Update (09:00 KST)
+name: Hourly LME Price Update
 
 on:
   schedule:
-    # UTC 00:00 = 한국시간(KST) 매일 오전 09:00 정각 실행
-    - cron: '0 0 * * *'
-    # 협회 사이트 공시 지연 대비 09:20 KST 보조 확인 (선택)
-    - cron: '20 0 * * *'
+    # 매시 정각(1시간에 1회) 자동 실행
+    - cron: '0 * * * *'
   workflow_dispatch: # GitHub Actions 탭에서 즉시 수동 실행 가능
 
 permissions:
@@ -24,9 +22,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests beautifulsoup4
+        run: pip install requests
 
-      - name: Fetch latest LME prices from nonferrous.or.kr
+      - name: Fetch latest LME prices from Yahoo Finance
         run: python scripts/fetch_lme.py
 
       - name: Commit and push updated JSON data
