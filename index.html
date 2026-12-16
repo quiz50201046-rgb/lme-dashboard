@@ -894,12 +894,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <button type="button" id="tabBtnDashboard" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all">
               시세 전광판
             </button>
-            <button type="button" id="tabBtnPaste" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-all">
-              데이터 동기화
-            </button>
-            <button type="button" id="tabBtnDeploy" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-white dark:bg-amber-500 text-slate-900 dark:text-slate-950 shadow-sm transition-all">
-              <span>URL 배포 · 09시 자동화</span>
-            </button>
           </div>
 
           <!-- Color Convention Toggle (KR vs Global) -->
@@ -3418,11 +3412,11 @@ jobs:
         state.activeTab = 'dashboard';
         renderAll();
       });
-      document.getElementById('tabBtnPaste').addEventListener('click', () => {
+      document.getElementById('tabBtnPaste')?.addEventListener('click', () => {
         state.activeTab = 'paste';
         renderAll();
       });
-      document.getElementById('tabBtnDeploy').addEventListener('click', () => {
+      document.getElementById('tabBtnDeploy')?.addEventListener('click', () => {
         state.activeTab = 'deploy';
         renderAll();
       });
