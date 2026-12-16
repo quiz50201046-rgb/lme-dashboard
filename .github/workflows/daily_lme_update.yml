@@ -1,9 +1,10 @@
-name: Hourly LME Price Update
+name: Daily LME Price Update
 
 on:
   schedule:
-    # 매시 정각(1시간에 1회) 자동 실행
-    - cron: '0 * * * *'
+    # 매일 오전 09:00 KST (UTC 00:00) 및 보조 실행 (UTC 00:20)
+    - cron: '0 0 * * *'
+    - cron: '20 0 * * *'
   workflow_dispatch: # GitHub Actions 탭에서 즉시 수동 실행 가능
 
 permissions:
@@ -22,9 +23,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests
+        run: pip install requests beautifulsoup4
 
-      - name: Fetch latest LME prices from Yahoo Finance
+      - name: Fetch latest LME prices
         run: python scripts/fetch_lme.py
 
       - name: Commit and push updated JSON data
