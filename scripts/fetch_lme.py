@@ -1,9 +1,15 @@
 import json
 import os
 import re
+import time
 from datetime import datetime, timezone, timedelta
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from bs4 import BeautifulSoup
+import urllib3
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 URL = "https://www.nonferrous.or.kr/stats/?act=sub3"
 OUT_PATH = os.path.join("data", "lme_prices.json")
@@ -19,11 +25,28 @@ def normalize_date(raw: str) -> str:
         return ""
     return f"{int(m.group(1)):04d}. {int(m.group(2)):02d}. {int(m.group(3)):02d}"
 
+def create_session():
+    session = requests.Session()
+    retry = Retry(
+        total=3,
+        backoff_factor=2,
+        status_forcelist=[429, 500, 502, 503, 504],
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
 def fetch_latest_rows():
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LME-Dashboard-Updater/1.0"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Referer": "https://www.nonferrous.or.kr/",
+        "Connection": "keep-alive",
     }
-    resp = requests.get(URL, headers=headers, timeout=20)
+    session = create_session()
+    resp = session.get(URL, headers=headers, timeout=(15, 45), verify=False)
     resp.raise_for_status()
     resp.encoding = resp.apparent_encoding or "utf-8"
     soup = BeautifulSoup(resp.text, "html.parser")
