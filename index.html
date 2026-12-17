@@ -881,8 +881,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             </div>
             <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>한국비철금속협회 현물 기준 (Cash Seller &amp; Settlement, <strong>US$/톤</strong>)</span>
-              <span class="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
-              <span id="nextUpdateCountdown" class="font-mono text-xs text-amber-600 dark:text-amber-400">다음 09:00 자동 갱신까지 23:32:49</span>
             </p>
           </div>
         </div>
@@ -928,22 +926,6 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             <div id="prevDateLabel" class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums">전일 기준: 2026. 12. 11 대비 가격 차이</div>
           </div>
 
-          <!-- Market Breadth Summary -->
-          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-            <div id="breadthSummary" class="flex items-center gap-2 text-xs font-semibold tabular-nums">
-          <span class="px-2.5 py-1 rounded-lg border bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/30">상승 1</span>
-          <span class="px-2.5 py-1 rounded-lg border bg-blue-500/12 text-blue-600 dark:text-blue-400 border-blue-500/30">하락 5</span>
-          <span class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">보합 0</span>
-        </div>
-            <button type="button" id="btnRefreshNow" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="refresh-cw" class="lucide lucide-refresh-cw w-3.5 h-3.5"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
-              <span>즉시 새로고침</span>
-            </button>
-            <a href="https://www.nonferrous.or.kr/stats/?act=sub3" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
-              <span>원본 사이트</span>
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="external-link" class="lucide lucide-external-link w-3.5 h-3.5"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg>
-            </a>
-          </div>
         </div>
       </div>
 
@@ -3442,7 +3424,7 @@ jobs:
       });
 
       // Immediate refresh
-      document.getElementById('btnRefreshNow').addEventListener('click', () => {
+      document.getElementById('btnRefreshNow')?.addEventListener('click', () => {
         tryFetchPublishedJson(true);
       });
 
