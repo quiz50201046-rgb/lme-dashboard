@@ -1,6 +1,12 @@
 name: Daily LME Price Update
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'scripts/fetch_lme.py'
+      - '.github/workflows/daily_lme_update.yml'
   schedule:
     # GitHub 00:00 UTC 정각 스케줄 큐 병목 회피 및 매일 09:00 KST 이전 사전 반영 + 다중 검증
     - cron: '23 16 * * *' # 01:23 KST (런던 LME 공식 현물 마감 후 1차 수집)
