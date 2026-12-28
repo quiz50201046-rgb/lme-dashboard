@@ -7,6 +7,8 @@ from bs4 import BeautifulSoup
 
 NONFERROUS_URL = "https://www.nonferrous.or.kr/stats/?act=sub3"
 WESTMETALL_URL = "https://www.westmetall.com/en/markdaten.php"
+FTMERCATI_URL = "https://www.ftmercati.com/en/index.html"
+
 WESTMETALL_FIELDS = {
     "Cu": "LME_Cu_cash",
     "Al": "LME_Al_cash",
@@ -23,6 +25,22 @@ OVERVIEW_NAME_MAP = {
     "lead": "Pb",
     "nickel": "Ni",
     "tin": "Sn",
+}
+FTMERCATI_PATTERNS = {
+    "Cu": r"Copper\s+CU\b[^$]{0,40}\$/TON\s*([0-9,]+(?:\.\d+)?)",
+    "Al": r"Aluminium\s+AL\b[^$]{0,40}\$/TON\s*([0-9,]+(?:\.\d+)?)",
+    "Zn": r"Zinc\s+ZN\b[^$]{0,40}\$/TON\s*([0-9,]+(?:\.\d+)?)",
+    "Pb": r"Lead\s+PB\b[^$]{0,40}\$/TON\s*([0-9,]+(?:\.\d+)?)",
+    "Ni": r"Nickel\s+NI\b[^$]{0,40}\$/TON\s*([0-9,]+(?:\.\d+)?)",
+    "Sn": r"Tin\s+SN\b[^$]{0,40}\$/TON\s*([0-9,]+(?:\.\d+)?)",
+}
+FTMERCATI_CARD_PATTERNS = {
+    "Cu": r"Copper\s+[▲▼\-][^U]{0,80}?[A-Za-z]+\s+\d{1,2},\s*20\d{2}\s*[▲▼\-]?\s*([0-9,]+(?:\.\d+)?)\s*USD/t",
+    "Al": r"Aluminium\s+[▲▼\-][^U]{0,80}?[A-Za-z]+\s+\d{1,2},\s*20\d{2}\s*[▲▼\-]?\s*([0-9,]+(?:\.\d+)?)\s*USD/t",
+    "Zn": r"Zinc\s+[▲▼\-][^U]{0,80}?[A-Za-z]+\s+\d{1,2},\s*20\d{2}\s*[▲▼\-]?\s*([0-9,]+(?:\.\d+)?)\s*USD/t",
+    "Pb": r"Lead\s+[▲▼\-][^U]{0,80}?[A-Za-z]+\s+\d{1,2},\s*20\d{2}\s*[▲▼\-]?\s*([0-9,]+(?:\.\d+)?)\s*USD/t",
+    "Ni": r"Nickel\s+[▲▼\-][^U]{0,80}?[A-Za-z]+\s+\d{1,2},\s*20\d{2}\s*[▲▼\-]?\s*([0-9,]+(?:\.\d+)?)\s*USD/t",
+    "Sn": r"Tin\s+[▲▼\-][^U]{0,80}?[A-Za-z]+\s+\d{1,2},\s*20\d{2}\s*[▲▼\-]?\s*([0-9,]+(?:\.\d+)?)\s*USD/t",
 }
 MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4,
@@ -98,6 +116,52 @@ def match_overview_metal(raw_label: str) -> str:
         if s == k or s.startswith(k + " "):
             return sym
     return ""
+
+
+def extract_ftmercati_date(text: str) -> str:
+    m_iso = re.search(r"(20\d{2})-(\d{2})-(\d{2})\s*LME\s*CU", text or "")
+    if m_iso:
+        y, mo, da = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        if 2000 <= y <= 2100 and 1 <= mo <= 12 and 1 <= da <= 31:
+            return f"{y:04d}. {mo:02d}. {da:02d}"
+    for pat in (
+        r"EUR/t\s*([A-Za-z]+)\s+(\d{1,2}),\s*(20\d{2})",
+        r"LME\s+([A-Za-z]+)\s+(\d{1,2}),\s*(20\d{2})",
+    ):
+        m_us = re.search(pat, text or "")
+        if m_us:
+            mon = MONTHS.get(m_us.group(1).lower(), 0)
+            da, y = int(m_us.group(2)), int(m_us.group(3))
+            if mon and 1 <= da <= 31 and 2000 <= y <= 2100:
+                return f"{y:04d}. {mon:02d}. {da:02d}"
+    return ""
+
+
+def fetch_from_ftmercati() -> list:
+    try:
+        resp = requests.get(FTMERCATI_URL, headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        text = soup.get_text(" ", strip=True)
+        d = extract_ftmercati_date(text)
+        if not d:
+            print("[ftmercati] date not found")
+            return []
+        row = {"date": d}
+        for metal, pat in FTMERCATI_PATTERNS.items():
+            m = re.search(pat, text)
+            if not m:
+                m = re.search(FTMERCATI_CARD_PATTERNS[metal], text)
+            if m:
+                row[metal] = parse_num(m.group(1))
+        if is_valid_row(row):
+            print(f"[ftmercati] OK: 1 row (latest: {d})")
+            return [row]
+        print(f"[ftmercati] incomplete row: {row}")
+        return []
+    except Exception as exc:
+        print(f"[ftmercati] warning: {exc}")
+        return []
 
 
 def fetch_from_nonferrous() -> list:
@@ -190,13 +254,16 @@ def main():
         except Exception:
             existing = []
 
+    ft_rows = fetch_from_ftmercati()
     west_rows = fetch_from_westmetall()
     nf_rows = fetch_from_nonferrous()
 
-    if not west_rows and not nf_rows:
+    if not ft_rows and not west_rows and not nf_rows:
         raise RuntimeError("LME 6대 품목 시세를 가져오지 못했습니다.")
 
     by_date = {r["date"]: r for r in existing}
+    for r in ft_rows:
+        by_date[r["date"]] = r
     for r in west_rows:
         by_date[r["date"]] = r
     for r in nf_rows:
